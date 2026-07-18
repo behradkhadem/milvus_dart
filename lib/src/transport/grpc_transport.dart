@@ -29,7 +29,11 @@ class GrpcTransport implements Transport {
   final String _database;
 
   GrpcTransport(MilvusConfig config)
-      : _database = config.database,
+        // An empty dbName lets the server pick its default database. Sending
+        // the literal 'default' breaks Zilliz Cloud serverless, whose real
+        // database has a generated name; the REST path omits dbName for the
+        // same reason.
+      : _database = config.database == 'default' ? '' : config.database,
         _channel = grpc.ClientChannel(
           config.host,
           port: config.port,
@@ -44,7 +48,11 @@ class GrpcTransport implements Transport {
       _channel,
       options: config.token != null
           ? grpc.CallOptions(
-              metadata: {'authorization': config.token!},
+              // Milvus gRPC auth expects the token base64-encoded, unlike the
+              // REST path which sends a raw `Bearer <token>` header.
+              metadata: {
+                'authorization': base64Encode(utf8.encode(config.token!)),
+              },
               timeout: config.requestTimeout,
             )
           : grpc.CallOptions(timeout: config.requestTimeout),
@@ -194,21 +202,21 @@ class GrpcTransport implements Transport {
       ),
     );
     _checkStatus(resp.status);
+    // REST v2 exposes these fields at the top level of `data`; keep the shape
+    // identical so CollectionInfo.fromJson parses gRPC and HTTP the same way.
     return {
       'collectionName': resp.collectionName,
       'description': resp.schema.description,
       'enableDynamicField': resp.schema.enableDynamicField,
-      'schema': {
-        'fields': resp.schema.fields.map(_fieldSchemaToJson).toList(),
-        'enableDynamicField': resp.schema.enableDynamicField,
-      },
+      'autoID': resp.schema.fields.any((f) => f.autoID),
+      'fields': resp.schema.fields.map(_fieldSchemaToJson).toList(),
       'aliases': resp.aliases.toList(),
       'consistencyLevel': resp.consistencyLevel.name,
       'properties': _kvPairsToMap(resp.properties),
       'dbName': resp.dbName,
       'collectionID': resp.collectionID.toInt(),
       'numPartitions': resp.numPartitions.toInt(),
-      'createdUtcTimestamp': resp.createdUtcTimestamp.toInt(),
+      'createdTime': resp.createdUtcTimestamp.toInt(),
     };
   }
 
@@ -342,7 +350,7 @@ class GrpcTransport implements Transport {
       ),
     );
     _checkStatus(resp.status);
-    return resp.value;
+    return {'has': resp.value};
   }
 
   Future<dynamic> _listPartitions(Map<String, dynamic> body) async {
@@ -398,10 +406,30 @@ class GrpcTransport implements Transport {
   // ──────────────────────────── Indexes ───────────────────────────────────
 
   Future<dynamic> _createIndex(Map<String, dynamic> body) async {
-    final params = body['params'] as Map<String, dynamic>? ?? {};
-    final indexType = params['index_type'] as String? ??
+    // IndexApi.createIndex sends an 'indexParams' list; _createCollection calls
+    // this with a single flat index spec. Handle both shapes.
+    final indexParams = body['indexParams'] as List<dynamic>?;
+    if (indexParams != null) {
+      for (final ip in indexParams) {
+        await _createSingleIndex({
+          'collectionName': body['collectionName'],
+          ...ip as Map<String, dynamic>,
+          if (body.containsKey('dbName')) 'dbName': body['dbName'],
+        });
+      }
+      return null;
+    }
+    return _createSingleIndex(body);
+  }
+
+  Future<dynamic> _createSingleIndex(Map<String, dynamic> body) async {
+    final params = _asStringMap(body['params']);
+    // IndexParams.toJson puts indexType/metricType at the top level; older
+    // callers may nest index_type inside params.
+    final indexType = body['indexType'] as String? ??
+        params['index_type'] as String? ??
         params['indexType'] as String? ??
-        'HNSW';
+        'AUTOINDEX';
     final metricType = body['metricType'] as String? ?? '';
 
     _checkStatus(await _client.createIndex(
@@ -536,9 +564,9 @@ class GrpcTransport implements Transport {
             (v as List<dynamic>).map((e) => (e as num).toDouble()).toList())
         .toList();
 
-    final searchParams = body['searchParams'] as Map<String, dynamic>? ?? {};
+    final searchParams = _asStringMap(body['searchParams']);
     final metricType = searchParams['metricType'] as String? ?? 'IP';
-    final innerParams = searchParams['params'] as Map<String, dynamic>? ?? {};
+    final innerParams = _asStringMap(searchParams['params']);
 
     final resp = await _client.search(
       $milvus.SearchRequest(
@@ -578,7 +606,11 @@ class GrpcTransport implements Transport {
       ),
     );
     _checkStatus(resp.status);
-    return _searchResultDataToRest(resp.results, vectors.length);
+    // REST v2 returns a single flat list of hits across all query vectors;
+    // flatten the per-query grouping to match that contract.
+    return _searchResultDataToRest(resp.results, vectors.length)
+        .expand((hits) => hits)
+        .toList();
   }
 
   Future<dynamic> _query(Map<String, dynamic> body) async {
@@ -614,7 +646,7 @@ class GrpcTransport implements Transport {
           .map((v) =>
               (v as List<dynamic>).map((e) => (e as num).toDouble()).toList())
           .toList();
-      final sp = s['searchParams'] as Map<String, dynamic>? ?? {};
+      final sp = _asStringMap(s['searchParams']);
       return $milvus.SearchRequest(
         collectionName: body['collectionName'] as String? ?? '',
         dbName: body['dbName'] as String? ?? _database,
@@ -636,7 +668,7 @@ class GrpcTransport implements Transport {
           ),
           $common.KeyValuePair(
             key: 'params',
-            value: jsonEncode(sp['params'] as Map<String, dynamic>? ?? {}),
+            value: jsonEncode(_asStringMap(sp['params'])),
           ),
         ],
         partitionNames:
@@ -1014,6 +1046,15 @@ class GrpcTransport implements Transport {
     }
   }
 
+  /// Coerces a dynamic value into a `Map<String, dynamic>`, tolerating the
+  /// `Map<dynamic, dynamic>` that Dart infers for empty/untyped map literals.
+  Map<String, dynamic> _asStringMap(dynamic value) {
+    if (value is Map) {
+      return value.map((k, v) => MapEntry(k.toString(), v));
+    }
+    return {};
+  }
+
   List<$common.KeyValuePair> _mapToKvPairs(Map<String, dynamic> map) {
     return map.entries
         .map(
@@ -1060,8 +1101,10 @@ class GrpcTransport implements Transport {
     return $schema.FieldSchema(
       name: json['fieldName'] as String? ?? '',
       dataType: dataType,
-      isPrimaryKey: json['isPrimaryKey'] as bool? ?? false,
-      autoID: json['autoId'] as bool? ?? false,
+      // Outgoing REST schema uses 'isPrimary'; accept 'isPrimaryKey' too.
+      isPrimaryKey:
+          (json['isPrimary'] ?? json['isPrimaryKey']) as bool? ?? false,
+      autoID: (json['autoID'] ?? json['autoId']) as bool? ?? false,
       nullable: json['isNullable'] as bool? ?? false,
       typeParams: typeParams,
     );
