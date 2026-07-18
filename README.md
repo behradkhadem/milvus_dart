@@ -37,14 +37,12 @@ Targets **Milvus 2.5.x / 2.6.x**. Ships with two transports:
 
 ## Installation
 
-```yaml
-dependencies:
-  milvus_dart: ^0.3.1
+```
+dart pub add milvus_dart
 ```
 
-```
-dart pub get
-```
+This adds the latest version to your `pubspec.yaml` and runs `pub get`. For a
+Flutter project, use `flutter pub add milvus_dart`.
 
 ---
 

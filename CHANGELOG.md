@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.3.2] - 2026-07-18
+
+### Fixed
+
+Seven `GrpcTransport` bugs found by testing every RPC end-to-end against a live Zilliz Cloud serverless endpoint. The REST transport was unaffected; these all lived in the gRPC request/response mapping.
+
+- **gRPC authentication** — the token is now base64-encoded in the `authorization` metadata, as Milvus gRPC expects (the REST path uses a raw `Bearer` header). Previously every gRPC call failed with `UNAUTHENTICATED`.
+- **Database routing** — send an empty `dbName` instead of the literal `'default'`. Zilliz Cloud serverless uses a generated database name, so forcing `'default'` made `listCollections` return empty and `createCollection` hit a bogus collection-limit error. An empty `dbName` lets the server pick its default database and mirrors how the REST path omits `dbName`.
+- **`createCollection`** — read the primary-key flag from `isPrimary` (the key `FieldSchema.toJson` emits) instead of `isPrimaryKey`, which was silently dropped and caused "primary key is not specified".
+- **`describeCollection`** — schema fields are now exposed at the top level of the response so `CollectionInfo.fromJson` parses gRPC and HTTP identically; fields previously always came back empty. Aligned `createdTime`/`autoID` keys.
+- **`createIndex`** — handle the `indexParams` list form sent by `IndexApi.createIndex`, not just the flat spec used internally by `createCollection`; a standalone `createIndex` previously sent an empty field name. Index type is also read from the top-level field.
+- **`hasPartition`** — returns `{'has': bool}` to match the REST contract instead of a raw `bool`, which threw a cast error in `PartitionApi`.
+- **`search`** — flatten per-query results into the single flat hit list the REST contract (and `SearchApi`) expects. Nested param maps are also coerced so empty `{}` search/index params no longer throw a `Map<dynamic, dynamic>` cast error.
+
+### Added
+
+- 12 unit tests for `GrpcTransport` driving a real transport against an in-process fake Milvus gRPC server (no network), covering each fix above; total suite: **239 tests**.
+
+---
+
 ## [0.3.1] - 2026-06-08
 
 ### Fixed
