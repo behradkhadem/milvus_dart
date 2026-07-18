@@ -29,10 +29,10 @@ class GrpcTransport implements Transport {
   final String _database;
 
   GrpcTransport(MilvusConfig config)
-        // An empty dbName lets the server pick its default database. Sending
-        // the literal 'default' breaks Zilliz Cloud serverless, whose real
-        // database has a generated name; the REST path omits dbName for the
-        // same reason.
+      // An empty dbName lets the server pick its default database. Sending
+      // the literal 'default' breaks Zilliz Cloud serverless, whose real
+      // database has a generated name; the REST path omits dbName for the
+      // same reason.
       : _database = config.database == 'default' ? '' : config.database,
         _channel = grpc.ClientChannel(
           config.host,

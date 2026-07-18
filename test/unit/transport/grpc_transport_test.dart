@@ -209,8 +209,7 @@ void main() {
       final schemaProto = sch.CollectionSchema.fromBuffer(
         service.lastCreateCollection!.schema,
       );
-      final idField =
-          schemaProto.fields.firstWhere((f) => f.name == 'id');
+      final idField = schemaProto.fields.firstWhere((f) => f.name == 'id');
       expect(idField.isPrimaryKey, isTrue);
       expect(idField.dataType, sch_enum.DataType.Int64);
       await c.close();
