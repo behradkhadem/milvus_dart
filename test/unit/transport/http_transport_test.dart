@@ -172,5 +172,25 @@ void main() {
       );
       await transport.close();
     });
+
+    test('injects Accept-Type-Float-Vector-Encoding header when configured',
+        () async {
+      String? capturedHeader;
+      final mock = MockClient((request) async {
+        capturedHeader = request.headers['Accept-Type-Float-Vector-Encoding'];
+        return http.Response(
+          jsonEncode({'code': 0, 'data': [], 'message': ''}),
+          200,
+        );
+      });
+
+      final transport = HttpTransport(
+        const MilvusConfig(host: 'localhost', floatVectorEncoding: 'base64'),
+        httpClient: mock,
+      );
+      await transport.post('/v2/vectordb/collections/list', {});
+      expect(capturedHeader, 'base64');
+      await transport.close();
+    });
   });
 }

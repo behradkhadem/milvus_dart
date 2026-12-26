@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- **Milvus 2.5 / 2.6 / 3.0 schema & enum parity**
+  - Expanded `DataType` (`Geometry`, `Text`, `Timestamptz`, `Mol`, `UUID`, `Int8Vector`, `ArrayOfVector`, `Struct`, `ArrayOfStruct`), `IndexType` (`AUTOINDEX`, `IVF_RABITQ`, `IVF_RABITQ_FASTSCAN`, `HNSW_SQ`, `HNSW_PQ`, `HNSW_PRQ`, `HNSW_RABITQ`, `RTREE`, `NGRAM`, `JSON_PATH`), and `MetricType` (`BM25`, `MAX_SIM*`, and `MetricType.none` for scalar indexes), plus `tryFromValue(...)` helpers on all three enums.
+  - `Int8Vector` (`Int8List`) support in `VectorEncoding`.
+  - `FunctionSchema` & `FunctionType` (`BM25`, `TextEmbedding`, `Rerank`, `MinHash`, `MolFingerprint`) with convenience constructors `.bm25()`, `.textEmbedding()`, `.decay()`, and `.boost()`.
+  - `StructArrayFieldSchema` and external-collection schema fields (`externalSource`, `externalSpec`, `FieldSchema.externalField`, `autoId`, `isPartitionKey`, `isClusteringKey`, `isFunctionOutput`).
+- **Search, reranking & partial upsert upgrades**
+  - `SearchRequest.data` optional field for non-float queries (BM25 raw text, sparse vectors, binary/fp16/int8 vectors) while keeping `SearchRequest.vectors` strictly typed as `List<List<double>>`.
+  - `FunctionScore` (decay & boost rerankers) on `SearchRequest` and `HybridSearchRequest`.
+  - Server-side `orderByFields` on `QueryRequest`, `SearchRequest`, and `HybridSearchRequest` (Milvus 3.0).
+  - `UpsertRequest.partialUpdate` and `FieldOp` (`REPLACE`, `ARRAY_APPEND`, `ARRAY_REMOVE`) (Milvus 2.6+).
+- **New Collection, RBAC Privilege Group & Snapshot APIs (REST + gRPC)**
+  - `CollectionApi.addField`, `CollectionApi.dropCollectionProperties`, and `CollectionApi.refreshExternalCollection`.
+  - `PrivilegeGroupApi` (`client.privilegeGroups.*`) — `createPrivilegeGroup`, `dropPrivilegeGroup`, `listPrivilegeGroups`, `addPrivilegesToGroup`, `removePrivilegesFromGroup`.
+  - `SnapshotApi` (`client.snapshots.*`) — `createSnapshot`, `dropSnapshot`, `listSnapshots`, `describeSnapshot`, `restoreSnapshot`.
+  - `MilvusConfig.floatVectorEncoding` (`Accept-Type-Float-Vector-Encoding` header for REST).
+- **Tests** — 61 new unit tests (model round-trips, API tests, HTTP & in-process gRPC transport tests) plus a live-server integration test suite (`test/integration/milvus_integration_test.dart`, skipped unless `MILVUS_HOST` is set); total suite: **300 tests**.
+
+### Fixed
+
+- `IndexInfo.fromJson` now defaults empty/missing `metricType` to `MetricType.none` so `describeIndex` no longer throws on scalar indexes (`INVERTED`, `BITMAP`, `RTREE`, etc.).
+- `SearchIterator.pages` now parses the flat REST v2 / gRPC hit list format in addition to nested per-query lists.
+- `GrpcTransport._search` and `_hybridSearch` now omit `metric_type` when unspecified so Milvus infers the index's metric (`COSINE`, `BM25`, etc.) instead of forcing `IP`.
+- `PrivilegeGroupInfo.fromJson` now parses Milvus REST v2's comma-separated `privileges` string format.
+- `CollectionApi.addField` emits `nullable: true` for REST v2 `collections/fields/add`, and `CollectionSchema.toJson` propagates field-level `autoId` to schema-level `autoID`.
+
+---
+
 ## [0.3.2] - 2026-07-18
 
 ### Fixed

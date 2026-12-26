@@ -1,10 +1,13 @@
 import 'package:meta/meta.dart';
 
+import '../schema/vector_encoding.dart';
+
 /// A single ANN search leg within a [HybridSearchRequest].
 @immutable
 class AnnSearchRequest {
-  /// Query vectors. Each element is one query: a `List<double>` for dense
-  /// vectors or a `Map<String, double>` (string-keyed indices) for sparse.
+  /// Query payloads. Each element is one query: a `List<double>` for dense
+  /// vectors, a `Map<int, double>` / `Map<String, double>` for sparse, a
+  /// `Uint8List` for binary/fp16/bf16, or a `String` for BM25/text search.
   final List<dynamic> data;
 
   /// Name of the vector field to search.
@@ -32,7 +35,7 @@ class AnnSearchRequest {
   });
 
   Map<String, dynamic> toJson() => {
-        'data': data,
+        'data': data.map(VectorEncoding.encodeValue).toList(),
         'annsField': annsField,
         'limit': limit,
         if (searchParams.isNotEmpty) 'searchParams': searchParams,

@@ -322,4 +322,123 @@ void main() {
       );
     });
   });
+
+  group('dropCollectionProperties', () {
+    test('posts to correct path with propertyKeys and optional dbName',
+        () async {
+      transport.setResponse('/v2/vectordb/collections/drop_properties', {});
+      await api.dropCollectionProperties(
+        'test_col',
+        ['collection.ttl.seconds'],
+        dbName: 'prod',
+      );
+      expect(
+        transport.calls.single.path,
+        '/v2/vectordb/collections/drop_properties',
+      );
+      expect(transport.calls.single.body, {
+        'collectionName': 'test_col',
+        'propertyKeys': ['collection.ttl.seconds'],
+        'dbName': 'prod',
+      });
+    });
+
+    test('propagates MilvusException', () async {
+      transport.setError(
+        '/v2/vectordb/collections/drop_properties',
+        MilvusException(1, 'drop props failed'),
+      );
+      expect(
+        () => api.dropCollectionProperties('test_col', ['ttl']),
+        throwsA(isA<MilvusException>()),
+      );
+    });
+  });
+
+  group('addField', () {
+    test('posts to correct path with serialized FieldSchema', () async {
+      transport.setResponse('/v2/vectordb/collections/fields/add', {});
+      await api.addField(
+        'test_col',
+        const FieldSchema(
+          fieldName: 'note',
+          dataType: DataType.varChar,
+          isNullable: true,
+          elementTypeParams: {'max_length': 128},
+        ),
+        dbName: 'prod',
+      );
+      expect(
+        transport.calls.single.path,
+        '/v2/vectordb/collections/fields/add',
+      );
+      final body = transport.calls.single.body;
+      expect(body['collectionName'], 'test_col');
+      expect(body['dbName'], 'prod');
+      expect((body['schema'] as Map)['fieldName'], 'note');
+      expect((body['schema'] as Map)['isNullable'], isTrue);
+    });
+
+    test('propagates MilvusException', () async {
+      transport.setError(
+        '/v2/vectordb/collections/fields/add',
+        MilvusException(1, 'add field failed'),
+      );
+      expect(
+        () => api.addField(
+          'test_col',
+          const FieldSchema(fieldName: 'x', dataType: DataType.int64),
+        ),
+        throwsA(isA<MilvusException>()),
+      );
+    });
+  });
+
+  group('refreshExternalCollection', () {
+    test('posts to correct path and returns jobId', () async {
+      transport.setResponse(
+        '/v2/vectordb/jobs/external_collection/refresh',
+        {'jobId': 'ext_job_42'},
+      );
+      final jobId = await api.refreshExternalCollection(
+        'lake_col',
+        externalSource: 's3://bucket/data/',
+        externalSpec: '{"format": "parquet"}',
+        dbName: 'prod',
+      );
+      expect(
+        transport.calls.single.path,
+        '/v2/vectordb/jobs/external_collection/refresh',
+      );
+      expect(jobId, 'ext_job_42');
+      expect(transport.calls.single.body, {
+        'collectionName': 'lake_col',
+        'externalSource': 's3://bucket/data/',
+        'externalSpec': '{"format": "parquet"}',
+        'dbName': 'prod',
+      });
+    });
+
+    test('omits optional externalSource/externalSpec when null', () async {
+      transport.setResponse(
+        '/v2/vectordb/jobs/external_collection/refresh',
+        {'jobId': 'ext_job_43'},
+      );
+      await api.refreshExternalCollection('lake_col');
+      final body = transport.calls.single.body;
+      expect(body.containsKey('externalSource'), isFalse);
+      expect(body.containsKey('externalSpec'), isFalse);
+    });
+
+    test('propagates MilvusException', () async {
+      transport.setError(
+        '/v2/vectordb/jobs/external_collection/refresh',
+        MilvusException(1, 'refresh failed'),
+      );
+      expect(
+        () => api.refreshExternalCollection('lake_col'),
+        throwsA(isA<MilvusException>()),
+      );
+    });
+  });
 }
