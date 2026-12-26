@@ -121,5 +121,23 @@ void main() {
       await iterator.pages().first;
       expect(transport.calls.single.body['limit'], 5);
     });
+
+    test('handles flat REST v2 hit list format', () async {
+      final transport = FakeTransport();
+      transport.setResponse(path, [
+        {'id': 1, 'distance': 0.9, 'text': 'a'},
+        {'id': 2, 'distance': 0.8, 'text': 'b'},
+      ]);
+
+      final iterator = SearchIterator(
+        transport: transport,
+        request: baseRequest,
+        pageSize: 10,
+      );
+
+      final pages = await iterator.pages().toList();
+      expect(pages, hasLength(1));
+      expect(pages.first.single.map((h) => h.id), [1, 2]);
+    });
   });
 }

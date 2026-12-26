@@ -25,6 +25,10 @@ class MilvusConfig {
   /// Timeout for individual requests.
   final Duration requestTimeout;
 
+  /// Optional encoding for float vectors in REST responses (`'base64'` or `'array'`).
+  /// Maps to the `Accept-Type-Float-Vector-Encoding` header (Requires Milvus >= 3.0).
+  final String? floatVectorEncoding;
+
   const MilvusConfig({
     required this.host,
     this.port = 19530,
@@ -33,6 +37,7 @@ class MilvusConfig {
     this.database = 'default',
     this.connectTimeout = const Duration(seconds: 5),
     this.requestTimeout = const Duration(seconds: 30),
+    this.floatVectorEncoding,
   });
 
   /// Base URL derived from host, port, and TLS setting.

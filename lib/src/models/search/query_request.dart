@@ -9,6 +9,10 @@ class QueryRequest {
   final int limit;
   final int offset;
   final List<String> partitionNames;
+
+  /// Server-side ordering fields, e.g. `['age:desc', 'name:asc']` (Requires Milvus >= 3.0).
+  final List<String> orderByFields;
+
   final String? dbName;
 
   const QueryRequest({
@@ -18,6 +22,7 @@ class QueryRequest {
     this.limit = 100,
     this.offset = 0,
     this.partitionNames = const [],
+    this.orderByFields = const [],
     this.dbName,
   });
 
@@ -28,6 +33,7 @@ class QueryRequest {
         if (limit > 0) 'limit': limit,
         if (offset > 0) 'offset': offset,
         if (partitionNames.isNotEmpty) 'partitionNames': partitionNames,
+        if (orderByFields.isNotEmpty) 'orderByFields': orderByFields,
         if (dbName != null) 'dbName': dbName,
       };
 }

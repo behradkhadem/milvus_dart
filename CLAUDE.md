@@ -2,14 +2,14 @@
 
 Rules and conventions for working on this project. Cross-reference the `/docs/` directory for full detail.
 
-> **Status: v0.3.0 — all three phases shipped, published on pub.dev.**
-> This file now covers maintenance and future development. The phase gate checklist is kept for historical reference only.
+> **Status: v0.4.0 — Milvus 2.5 / 2.6 / 3.0 parity (REST + gRPC), 300 unit tests + live integration suite.**
+> This file covers maintenance and future development. The phase gate checklist is kept for historical reference only.
 
 ---
 
 ## What this project is
 
-`milvus_dart` is the first unofficial Dart/Flutter client for the Milvus vector database. It supports Milvus 2.5.x/2.6.x via REST API v2 (primary) and gRPC (opt-in, Phase 3).
+`milvus_dart` is the first unofficial Dart/Flutter client for the Milvus vector database. It supports Milvus 2.5.x / 2.6.x / 3.0.x via REST API v2 (primary) and gRPC (opt-in).
 
 Full context:
 - Architecture: `docs/01-architecture.md`
@@ -131,10 +131,11 @@ See `docs/01-architecture.md` for the full layout. Key points:
 - `lib/src/api/*.dart` — one file per resource domain; constructor takes `Transport`, no networking code
   - `collection_api`, `index_api`, `partition_api`, `entity_api`, `search_api` (Phase 1)
   - `database_api`, `alias_api`, `bulk_import_api`, `user_api`, `role_api`, `resource_group_api` (Phase 2)
+  - `privilege_group_api`, `snapshot_api` (v0.4.0 — Milvus 2.5/3.0)
 - `lib/src/transport/grpc_transport.dart` — gRPC transport (Phase 3); `grpc_transport_stub.dart` for web/non-IO targets
 - `lib/src/iterators/` — `SearchIterator` and `QueryIterator` for cursor-style pagination (Phase 3)
 - `lib/src/models/` — immutable value objects with `fromJson`/`toJson`
-  - Subdirs: `collection/`, `database/`, `alias/`, `entity/`, `index/`, `partition/`, `bulk_import/`, `user/`, `role/`, `resource_group/`, `schema/`, `search/`
+  - Subdirs: `collection/`, `database/`, `alias/`, `entity/`, `index/`, `partition/`, `bulk_import/`, `user/`, `role/`, `resource_group/`, `schema/`, `search/`, `snapshot/`
 - `test/helpers/fake_transport.dart` — the primary unit-test seam; always add helpers here rather than inline mocks
 
 ---
@@ -253,6 +254,9 @@ Database, alias, bulk import, user, role, resource group APIs. `hybridSearch` wi
 
 ### Phase 3 ✅ v0.3.0
 gRPC transport (`GrpcTransport` + web stub), `SearchIterator` / `QueryIterator`, example updated. 227 unit tests.
+
+### Milvus 2.5 / 2.6 / 3.0 Parity ✅ v0.4.0
+Expanded `DataType` / `IndexType` / `MetricType` enums (including `AUTOINDEX`, `IVF_RABITQ`, `BM25`, `RTREE`, `Geometry`, `Timestamptz`, `Int8Vector`, `Struct`, `UUID`), `FunctionSchema` (BM25 + TextEmbedding + Decay/Boost), `FunctionScore`, `StructArrayFieldSchema`, `SearchRequest.data`, `orderByFields`, `UpsertRequest.partialUpdate` + `FieldOp`, `CollectionApi.addField` / `dropCollectionProperties` / `refreshExternalCollection`, `PrivilegeGroupApi`, `SnapshotApi`, `MilvusConfig.floatVectorEncoding`, full gRPC parity, 300 unit tests + `test/integration/milvus_integration_test.dart`.
 
 ---
 

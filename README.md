@@ -7,7 +7,7 @@
 
 The first unofficial Dart/Flutter client for [Milvus](https://milvus.io) — the open-source, high-performance vector database built for AI applications.
 
-Targets **Milvus 2.5.x / 2.6.x**. Ships with two transports:
+Targets **Milvus 2.5.x / 2.6.x / 3.0.x**. Ships with two transports:
 
 - **REST** (`MilvusClient`) — HTTP/2 + JSON, works on every Flutter target including Web.
 - **gRPC** (`MilvusClient.grpc`) — binary protobuf, lower latency, native platforms only.
@@ -18,18 +18,18 @@ Targets **Milvus 2.5.x / 2.6.x**. Ships with two transports:
 
 | Category | What's included |
 |---|---|
-| **Collections** | create, drop, describe, list, load, release, stats, load state, rename, compact, alter properties |
-| **Indexes** | create, drop, describe, list — HNSW, IVF_FLAT, IVF_SQ8, FLAT, DiskANN, sparse, binary, GPU, scalar |
+| **Collections** | create, drop, describe, list, load, release, stats, load state, rename, compact, alter/drop properties, online `addField`, external collection refresh |
+| **Indexes** | create, drop, describe, list — AUTOINDEX, HNSW (SQ/PQ/PRQ/RaBitQ), IVF_FLAT, IVF_SQ8, IVF_RABITQ, FLAT, DiskANN, sparse, binary, GPU, scalar, RTREE, NGRAM, JSON_PATH |
 | **Partitions** | create, drop, has, list, load, release, stats |
-| **Entities** | insert, upsert, delete (by IDs or filter), get by IDs |
-| **Search & Query** | ANN vector search, scalar query, range search, grouping search, hybrid multi-vector search with WeightedRanker / RRFRanker |
+| **Entities** | insert, upsert (including `partialUpdate` + `fieldOps`), delete (by IDs or filter), get by IDs |
+| **Search & Query** | ANN vector search, BM25 full-text search (`FunctionSchema`), scalar query, `orderByFields`, `FunctionScore` (decay/boost), hybrid multi-vector search with WeightedRanker / RRFRanker |
 | **Databases** | create, drop, list, describe, alter properties |
 | **Aliases** | create, drop, alter, list, describe |
+| **Snapshots** | create, drop, list, describe, restore (Milvus 3.0+) |
 | **Bulk import** | submit, get state, list jobs |
-| **Users (RBAC)** | create, drop, update password, list, describe, grant/revoke role |
-| **Roles (RBAC)** | create, drop, list, describe, grant/revoke privilege |
+| **Users & Roles (RBAC)** | users, roles, privileges, and `PrivilegeGroupApi` |
 | **Resource groups** | create, drop, describe, list, transfer node/replica |
-| **Vector types** | `FloatVector`, `BinaryVector`, `Float16Vector`, `BFloat16Vector`, `SparseFloatVector` |
+| **Vector & Data types** | `FloatVector`, `BinaryVector`, `Float16Vector`, `BFloat16Vector`, `SparseFloatVector`, `Int8Vector`, `Geometry`, `Timestamptz`, `StructArray`, `UUID` |
 | **Transport** | REST (all platforms, including Web) or gRPC (native platforms) — same API, swap one constructor |
 | **Iterators** | `SearchIterator`, `QueryIterator` — cursor-based paging that works around the 16,384 offset ceiling |
 
