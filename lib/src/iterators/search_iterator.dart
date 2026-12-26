@@ -52,13 +52,27 @@ class SearchIterator {
 
       final data = await _transport.post('/v2/vectordb/entities/search', body);
 
-      final page = (data as List<dynamic>)
-          .map(
-            (group) => (group as List<dynamic>)
-                .map((h) => SearchHit.fromJson(h as Map<String, dynamic>))
-                .toList(),
-          )
-          .toList();
+      final rawList = data as List<dynamic>;
+      if (rawList.isEmpty) break;
+
+      // REST API v2 (and GrpcTransport) returns a flat list of hit maps;
+      // also accept nested per-query lists for backwards compatibility.
+      final List<List<SearchHit>> page;
+      if (rawList.first is Map<String, dynamic>) {
+        page = [
+          rawList
+              .map((h) => SearchHit.fromJson(h as Map<String, dynamic>))
+              .toList(),
+        ];
+      } else {
+        page = rawList
+            .map(
+              (group) => (group as List<dynamic>)
+                  .map((h) => SearchHit.fromJson(h as Map<String, dynamic>))
+                  .toList(),
+            )
+            .toList();
+      }
 
       if (page.isEmpty) break;
 

@@ -22,6 +22,8 @@ class HttpTransport implements Transport {
     final headers = <String, String>{
       'Content-Type': 'application/json',
       if (_config.token != null) 'Authorization': 'Bearer ${_config.token}',
+      if (_config.floatVectorEncoding != null)
+        'Accept-Type-Float-Vector-Encoding': _config.floatVectorEncoding!,
     };
 
     final http.Response response;

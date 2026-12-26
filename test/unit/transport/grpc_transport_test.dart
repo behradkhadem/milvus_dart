@@ -24,6 +24,13 @@ class FakeMilvusService extends grpc_gen.MilvusServiceBase {
   mv.CreateCollectionRequest? lastCreateCollection;
   mv.CreateIndexRequest? lastCreateIndex;
   mv.SearchRequest? lastSearch;
+  mv.AddCollectionFieldRequest? lastAddField;
+  mv.AlterCollectionRequest? lastAlterCollection;
+  mv.UpsertRequest? lastUpsert;
+  mv.OperatePrivilegeGroupRequest? lastOperatePrivilegeGroup;
+  mv.CreateSnapshotRequest? lastCreateSnapshot;
+  mv.RestoreSnapshotRequest? lastRestoreSnapshot;
+  mv.RefreshExternalCollectionRequest? lastRefreshExternal;
 
   // Configurable responses.
   List<String> collections = const [];
@@ -101,6 +108,138 @@ class FakeMilvusService extends grpc_gen.MilvusServiceBase {
     return mv.SearchResults(
       status: _status,
       results: searchResults ?? sch.SearchResultData(),
+    );
+  }
+
+  @override
+  Future<cmn.Status> addCollectionField(
+    ServiceCall call,
+    mv.AddCollectionFieldRequest request,
+  ) async {
+    lastAddField = request;
+    return _status;
+  }
+
+  @override
+  Future<cmn.Status> alterCollection(
+    ServiceCall call,
+    mv.AlterCollectionRequest request,
+  ) async {
+    lastAlterCollection = request;
+    return _status;
+  }
+
+  @override
+  Future<mv.MutationResult> upsert(
+    ServiceCall call,
+    mv.UpsertRequest request,
+  ) async {
+    lastUpsert = request;
+    return mv.MutationResult(
+      status: _status,
+      upsertCnt: Int64(request.numRows),
+    );
+  }
+
+  @override
+  Future<cmn.Status> createPrivilegeGroup(
+    ServiceCall call,
+    mv.CreatePrivilegeGroupRequest request,
+  ) async =>
+      _status;
+
+  @override
+  Future<cmn.Status> dropPrivilegeGroup(
+    ServiceCall call,
+    mv.DropPrivilegeGroupRequest request,
+  ) async =>
+      _status;
+
+  @override
+  Future<mv.ListPrivilegeGroupsResponse> listPrivilegeGroups(
+    ServiceCall call,
+    mv.ListPrivilegeGroupsRequest request,
+  ) async {
+    return mv.ListPrivilegeGroupsResponse(
+      status: _status,
+      privilegeGroups: [
+        mv.PrivilegeGroupInfo(
+          groupName: 'readers',
+          privileges: [mv.PrivilegeEntity(name: 'Query')],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<cmn.Status> operatePrivilegeGroup(
+    ServiceCall call,
+    mv.OperatePrivilegeGroupRequest request,
+  ) async {
+    lastOperatePrivilegeGroup = request;
+    return _status;
+  }
+
+  @override
+  Future<cmn.Status> createSnapshot(
+    ServiceCall call,
+    mv.CreateSnapshotRequest request,
+  ) async {
+    lastCreateSnapshot = request;
+    return _status;
+  }
+
+  @override
+  Future<cmn.Status> dropSnapshot(
+    ServiceCall call,
+    mv.DropSnapshotRequest request,
+  ) async =>
+      _status;
+
+  @override
+  Future<mv.ListSnapshotsResponse> listSnapshots(
+    ServiceCall call,
+    mv.ListSnapshotsRequest request,
+  ) async {
+    return mv.ListSnapshotsResponse(
+      status: _status,
+      snapshots: ['snap_1'],
+    );
+  }
+
+  @override
+  Future<mv.DescribeSnapshotResponse> describeSnapshot(
+    ServiceCall call,
+    mv.DescribeSnapshotRequest request,
+  ) async {
+    return mv.DescribeSnapshotResponse(
+      status: _status,
+      name: request.name,
+      collectionName: request.collectionName,
+      description: 'daily',
+      partitionNames: ['_default'],
+      createTs: Int64(12345),
+    );
+  }
+
+  @override
+  Future<mv.RestoreSnapshotResponse> restoreSnapshot(
+    ServiceCall call,
+    mv.RestoreSnapshotRequest request,
+  ) async {
+    lastRestoreSnapshot = request;
+    return mv.RestoreSnapshotResponse(status: _status, jobId: Int64(77));
+  }
+
+  @override
+  Future<mv.RefreshExternalCollectionResponse> refreshExternalCollection(
+    ServiceCall call,
+    mv.RefreshExternalCollectionRequest request,
+  ) async {
+    lastRefreshExternal = request;
+    return mv.RefreshExternalCollectionResponse(
+      status: _status,
+      jobId: Int64(88),
     );
   }
 
@@ -346,6 +485,147 @@ void main() {
         c.collections.listCollections(),
         throwsA(isA<MilvusException>().having((e) => e.code, 'code', 100)),
       );
+      await c.close();
+    });
+  });
+
+  group('Milvus 2.5 / 2.6 / 3.0 gRPC RPCs', () {
+    test('addField and dropCollectionProperties send expected protos',
+        () async {
+      final c = client();
+      await c.collections.addField(
+        'docs',
+        const FieldSchema(
+          fieldName: 'note',
+          dataType: DataType.varChar,
+          isNullable: true,
+        ),
+      );
+      expect(service.lastAddField!.collectionName, 'docs');
+      final decodedField = sch.FieldSchema.fromBuffer(
+        service.lastAddField!.schema,
+      );
+      expect(decodedField.name, 'note');
+      expect(decodedField.nullable, isTrue);
+
+      await c.collections.dropCollectionProperties(
+        'docs',
+        ['collection.ttl.seconds'],
+      );
+      expect(service.lastAlterCollection!.deleteKeys, [
+        'collection.ttl.seconds',
+      ]);
+      await c.close();
+    });
+
+    test('upsert forwards partialUpdate and fieldOps', () async {
+      final c = client();
+      await c.entities.upsert(
+        const UpsertRequest(
+          collectionName: 'docs',
+          data: [
+            {'id': 1, 'title': 'updated'},
+          ],
+          partialUpdate: true,
+          fieldOps: [
+            FieldOp(fieldName: 'title', op: FieldUpdateOp.replace),
+          ],
+        ),
+      );
+      expect(service.lastUpsert!.partialUpdate, isTrue);
+      expect(service.lastUpsert!.fieldOps.single.fieldName, 'title');
+      expect(
+        service.lastUpsert!.fieldOps.single.op,
+        sch_enum.FieldPartialUpdateOp_OpType.REPLACE,
+      );
+      await c.close();
+    });
+
+    test('search encodes text data, functionScore, and orderByFields',
+        () async {
+      service.searchResults = sch.SearchResultData(
+        topks: [Int64(1)],
+        topK: Int64(1),
+        scores: [1.5],
+        ids: sch.IDs(intId: sch.LongArray(data: [Int64(5)])),
+      );
+      final c = client();
+      final res = await c.search.search(
+        SearchRequest(
+          collectionName: 'docs',
+          data: const ['flutter vector search'],
+          annsField: 'sparse_vec',
+          limit: 1,
+          orderByFields: const ['ts:desc'],
+          functionScore: FunctionScore(
+            functions: [
+              FunctionSchema.boost(
+                name: 'b1',
+                filter: 'vip == true',
+                weight: 1.5,
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(res.first.single.id, 5);
+      expect(service.lastSearch!.hasFunctionScore(), isTrue);
+      expect(
+        service.lastSearch!.functionScore.functions.single.name,
+        'b1',
+      );
+      final sp = {
+        for (final kv in service.lastSearch!.searchParams) kv.key: kv.value,
+      };
+      expect(sp['order_by_fields'], 'ts:desc');
+      await c.close();
+    });
+
+    test('privilegeGroups and snapshots and refreshExternalCollection work',
+        () async {
+      final c = client();
+      await c.privilegeGroups.createPrivilegeGroup('readers');
+      await c.privilegeGroups.addPrivilegesToGroup('readers', ['Query']);
+      expect(
+        service.lastOperatePrivilegeGroup!.type,
+        mv.OperatePrivilegeGroupType.AddPrivilegesToGroup,
+      );
+      final groups = await c.privilegeGroups.listPrivilegeGroups();
+      expect(groups.single.groupName, 'readers');
+      await c.privilegeGroups.dropPrivilegeGroup('readers');
+
+      await c.snapshots.createSnapshot(
+        const CreateSnapshotRequest(
+          collectionName: 'docs',
+          snapshotName: 'snap_1',
+          compactionProtectionSeconds: 60,
+        ),
+      );
+      expect(service.lastCreateSnapshot!.name, 'snap_1');
+      expect(await c.snapshots.listSnapshots(collectionName: 'docs'), [
+        'snap_1',
+      ]);
+      final snap = await c.snapshots.describeSnapshot('docs', 'snap_1');
+      expect(snap.createTs, 12345);
+      final restoreJob = await c.snapshots.restoreSnapshot(
+        const RestoreSnapshotRequest(
+          sourceCollectionName: 'docs',
+          targetCollectionName: 'docs_copy',
+          snapshotName: 'snap_1',
+          rewriteData: true,
+        ),
+      );
+      expect(restoreJob, '77');
+      expect(service.lastRestoreSnapshot!.rewriteData, isTrue);
+      await c.snapshots.dropSnapshot('docs', 'snap_1');
+
+      final refreshJob = await c.collections.refreshExternalCollection(
+        'lake_col',
+        externalSource: 's3://bucket/lake/',
+        externalSpec: '{"format":"parquet"}',
+      );
+      expect(refreshJob, '88');
+      expect(service.lastRefreshExternal!.externalSource, 's3://bucket/lake/');
       await c.close();
     });
   });

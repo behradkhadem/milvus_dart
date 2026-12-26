@@ -75,6 +75,11 @@ class GrpcTransport implements Transport {
       '/v2/vectordb/collections/compact' => _compactCollection(body),
       '/v2/vectordb/collections/alter_properties' =>
         _alterCollectionProperties(body),
+      '/v2/vectordb/collections/drop_properties' =>
+        _dropCollectionProperties(body),
+      '/v2/vectordb/collections/fields/add' => _addCollectionField(body),
+      '/v2/vectordb/jobs/external_collection/refresh' =>
+        _refreshExternalCollection(body),
       // Partitions
       '/v2/vectordb/partitions/create' => _createPartition(body),
       '/v2/vectordb/partitions/drop' => _dropPartition(body),
@@ -125,6 +130,26 @@ class GrpcTransport implements Transport {
       '/v2/vectordb/roles/describe' => _describeRole(body),
       '/v2/vectordb/roles/grant_privilege_v2' => _grantPrivilege(body),
       '/v2/vectordb/roles/revoke_privilege_v2' => _revokePrivilege(body),
+      // Privilege groups
+      '/v2/vectordb/privilege_groups/create' => _createPrivilegeGroup(body),
+      '/v2/vectordb/privilege_groups/drop' => _dropPrivilegeGroup(body),
+      '/v2/vectordb/privilege_groups/list' => _listPrivilegeGroups(body),
+      '/v2/vectordb/privilege_groups/add_privileges_to_group' =>
+        _operatePrivilegeGroup(
+          body,
+          $milvus.OperatePrivilegeGroupType.AddPrivilegesToGroup,
+        ),
+      '/v2/vectordb/privilege_groups/remove_privileges_from_group' =>
+        _operatePrivilegeGroup(
+          body,
+          $milvus.OperatePrivilegeGroupType.RemovePrivilegesFromGroup,
+        ),
+      // Snapshots
+      '/v2/vectordb/snapshots/create' => _createSnapshot(body),
+      '/v2/vectordb/snapshots/drop' => _dropSnapshot(body),
+      '/v2/vectordb/snapshots/list' => _listSnapshots(body),
+      '/v2/vectordb/snapshots/describe' => _describeSnapshot(body),
+      '/v2/vectordb/snapshots/restore' => _restoreSnapshot(body),
       // Resource groups
       '/v2/vectordb/resource_groups/create' => _createResourceGroup(body),
       '/v2/vectordb/resource_groups/drop' => _dropResourceGroup(body),
@@ -315,6 +340,44 @@ class GrpcTransport implements Transport {
       ),
     ));
     return null;
+  }
+
+  Future<dynamic> _dropCollectionProperties(Map<String, dynamic> body) async {
+    _checkStatus(await _client.alterCollection(
+      $milvus.AlterCollectionRequest(
+        collectionName: body['collectionName'] as String? ?? '',
+        dbName: body['dbName'] as String? ?? _database,
+        deleteKeys:
+            (body['propertyKeys'] as List<dynamic>? ?? []).cast<String>(),
+      ),
+    ));
+    return null;
+  }
+
+  Future<dynamic> _addCollectionField(Map<String, dynamic> body) async {
+    final fieldJson = body['schema'] as Map<String, dynamic>? ?? {};
+    final fieldProto = _buildFieldSchema(fieldJson);
+    _checkStatus(await _client.addCollectionField(
+      $milvus.AddCollectionFieldRequest(
+        collectionName: body['collectionName'] as String? ?? '',
+        dbName: body['dbName'] as String? ?? _database,
+        schema: fieldProto.writeToBuffer(),
+      ),
+    ));
+    return null;
+  }
+
+  Future<dynamic> _refreshExternalCollection(Map<String, dynamic> body) async {
+    final resp = await _client.refreshExternalCollection(
+      $milvus.RefreshExternalCollectionRequest(
+        collectionName: body['collectionName'] as String? ?? '',
+        dbName: body['dbName'] as String? ?? _database,
+        externalSource: body['externalSource'] as String? ?? '',
+        externalSpec: body['externalSpec'] as String? ?? '',
+      ),
+    );
+    _checkStatus(resp.status);
+    return {'jobId': resp.jobId.toString()};
   }
 
   // ─────────────────────────── Partitions ─────────────────────────────────
@@ -510,12 +573,28 @@ class GrpcTransport implements Transport {
 
   Future<dynamic> _upsert(Map<String, dynamic> body) async {
     final rows = body['data'] as List<dynamic>? ?? [];
+    final rawFieldOps = body['fieldOps'] as List<dynamic>? ?? const [];
+    final fieldOps = rawFieldOps.map((raw) {
+      final m = raw as Map<String, dynamic>;
+      final opType = switch (m['op'] as String? ?? 'REPLACE') {
+        'ARRAY_APPEND' => $schema_enum.FieldPartialUpdateOp_OpType.ARRAY_APPEND,
+        'ARRAY_REMOVE' => $schema_enum.FieldPartialUpdateOp_OpType.ARRAY_REMOVE,
+        _ => $schema_enum.FieldPartialUpdateOp_OpType.REPLACE,
+      };
+      return $schema.FieldPartialUpdateOp(
+        fieldName: m['fieldName'] as String? ?? '',
+        op: opType,
+      );
+    }).toList();
+
     final req = $milvus.UpsertRequest(
       collectionName: body['collectionName'] as String? ?? '',
       partitionName: body['partitionName'] as String? ?? '',
       dbName: body['dbName'] as String? ?? _database,
       fieldsData: _rowsToFieldData(rows),
       numRows: rows.length,
+      partialUpdate: body['partialUpdate'] as bool? ?? false,
+      fieldOps: fieldOps,
     );
     final result = await _client.upsert(req);
     _checkStatus(result.status);
@@ -559,14 +638,13 @@ class GrpcTransport implements Transport {
   // ──────────────────────────── Search ────────────────────────────────────
 
   Future<dynamic> _search(Map<String, dynamic> body) async {
-    final vectors = (body['data'] as List<dynamic>)
-        .map((v) =>
-            (v as List<dynamic>).map((e) => (e as num).toDouble()).toList())
-        .toList();
-
+    final rawData = body['data'] as List<dynamic>;
     final searchParams = _asStringMap(body['searchParams']);
-    final metricType = searchParams['metricType'] as String? ?? 'IP';
+    final metricType = searchParams['metricType'] as String?;
     final innerParams = _asStringMap(searchParams['params']);
+    final orderByFields =
+        (body['orderByFields'] as List<dynamic>?)?.cast<String>() ?? const [];
+    final functionScoreJson = body['functionScore'] as Map<String, dynamic>?;
 
     final resp = await _client.search(
       $milvus.SearchRequest(
@@ -574,7 +652,7 @@ class GrpcTransport implements Transport {
         dbName: body['dbName'] as String? ?? _database,
         dsl: body['filter'] as String? ?? '',
         dslType: $common_enum.DslType.BoolExprV1,
-        placeholderGroup: _buildFloatPlaceholderGroup(vectors),
+        placeholderGroup: _buildPlaceholderGroup(rawData),
         searchParams: [
           $common.KeyValuePair(
             key: 'anns_field',
@@ -584,7 +662,8 @@ class GrpcTransport implements Transport {
             key: 'topk',
             value: '${body['limit'] ?? 10}',
           ),
-          $common.KeyValuePair(key: 'metric_type', value: metricType),
+          if (metricType != null && metricType.isNotEmpty)
+            $common.KeyValuePair(key: 'metric_type', value: metricType),
           $common.KeyValuePair(key: 'params', value: jsonEncode(innerParams)),
           if ((body['offset'] as int? ?? 0) > 0)
             $common.KeyValuePair(
@@ -596,24 +675,34 @@ class GrpcTransport implements Transport {
               key: 'round_decimal',
               value: '${body['roundDecimal']}',
             ),
+          if (orderByFields.isNotEmpty)
+            $common.KeyValuePair(
+              key: 'order_by_fields',
+              value: orderByFields.join(','),
+            ),
         ],
         outputFields:
             (body['outputFields'] as List<dynamic>?)?.cast<String>() ?? [],
         partitionNames:
             (body['partitionNames'] as List<dynamic>?)?.cast<String>() ?? [],
-        nq: $fixnum.Int64(vectors.length),
+        nq: $fixnum.Int64(rawData.length),
+        functionScore: functionScoreJson != null
+            ? _buildFunctionScore(functionScoreJson)
+            : null,
         useDefaultConsistency: true,
       ),
     );
     _checkStatus(resp.status);
     // REST v2 returns a single flat list of hits across all query vectors;
     // flatten the per-query grouping to match that contract.
-    return _searchResultDataToRest(resp.results, vectors.length)
+    return _searchResultDataToRest(resp.results, rawData.length)
         .expand((hits) => hits)
         .toList();
   }
 
   Future<dynamic> _query(Map<String, dynamic> body) async {
+    final orderByFields =
+        (body['orderByFields'] as List<dynamic>?)?.cast<String>() ?? const [];
     final resp = await _client.query(
       $milvus.QueryRequest(
         collectionName: body['collectionName'] as String? ?? '',
@@ -626,6 +715,11 @@ class GrpcTransport implements Transport {
             $common.KeyValuePair(key: 'limit', value: '${body['limit']}'),
           if ((body['offset'] as int? ?? 0) > 0)
             $common.KeyValuePair(key: 'offset', value: '${body['offset']}'),
+          if (orderByFields.isNotEmpty)
+            $common.KeyValuePair(
+              key: 'order_by_fields',
+              value: orderByFields.join(','),
+            ),
         ],
         partitionNames:
             (body['partitionNames'] as List<dynamic>?)?.cast<String>() ?? [],
@@ -642,17 +736,14 @@ class GrpcTransport implements Transport {
         .toList();
 
     final subRequests = searches.map((s) {
-      final vecs = (s['data'] as List<dynamic>)
-          .map((v) =>
-              (v as List<dynamic>).map((e) => (e as num).toDouble()).toList())
-          .toList();
+      final rawData = s['data'] as List<dynamic>;
       final sp = _asStringMap(s['searchParams']);
       return $milvus.SearchRequest(
         collectionName: body['collectionName'] as String? ?? '',
         dbName: body['dbName'] as String? ?? _database,
         dsl: s['filter'] as String? ?? '',
         dslType: $common_enum.DslType.BoolExprV1,
-        placeholderGroup: _buildFloatPlaceholderGroup(vecs),
+        placeholderGroup: _buildPlaceholderGroup(rawData),
         searchParams: [
           $common.KeyValuePair(
             key: 'anns_field',
@@ -662,10 +753,12 @@ class GrpcTransport implements Transport {
             key: 'topk',
             value: '${s['limit'] ?? 10}',
           ),
-          $common.KeyValuePair(
-            key: 'metric_type',
-            value: sp['metricType'] as String? ?? 'IP',
-          ),
+          if (sp['metricType'] is String &&
+              (sp['metricType'] as String).isNotEmpty)
+            $common.KeyValuePair(
+              key: 'metric_type',
+              value: sp['metricType'] as String,
+            ),
           $common.KeyValuePair(
             key: 'params',
             value: jsonEncode(_asStringMap(sp['params'])),
@@ -673,11 +766,14 @@ class GrpcTransport implements Transport {
         ],
         partitionNames:
             (s['partitionNames'] as List<dynamic>?)?.cast<String>() ?? [],
-        nq: $fixnum.Int64(vecs.length),
+        nq: $fixnum.Int64(rawData.length),
       );
     }).toList();
 
     final reranker = body['rerank'] as Map<String, dynamic>? ?? {};
+    final functionScoreJson = body['functionScore'] as Map<String, dynamic>?;
+    final orderByFields =
+        (body['orderByFields'] as List<dynamic>?)?.cast<String>() ?? const [];
     final limit = body['limit'] as int? ?? 10;
 
     final resp = await _client.hybridSearch(
@@ -688,9 +784,17 @@ class GrpcTransport implements Transport {
         rankParams: [
           $common.KeyValuePair(key: 'limit', value: '$limit'),
           ..._mapToKvPairs(reranker),
+          if (orderByFields.isNotEmpty)
+            $common.KeyValuePair(
+              key: 'order_by_fields',
+              value: orderByFields.join(','),
+            ),
         ],
         outputFields:
             (body['outputFields'] as List<dynamic>?)?.cast<String>() ?? [],
+        functionScore: functionScoreJson != null
+            ? _buildFunctionScore(functionScoreJson)
+            : null,
         useDefaultConsistency: true,
       ),
     );
@@ -969,6 +1073,132 @@ class GrpcTransport implements Transport {
     return null;
   }
 
+  // ──────────────────────── Privilege Groups ──────────────────────────────
+
+  Future<dynamic> _createPrivilegeGroup(Map<String, dynamic> body) async {
+    _checkStatus(await _client.createPrivilegeGroup(
+      $milvus.CreatePrivilegeGroupRequest(
+        groupName: body['privilegeGroupName'] as String? ?? '',
+      ),
+    ));
+    return null;
+  }
+
+  Future<dynamic> _dropPrivilegeGroup(Map<String, dynamic> body) async {
+    _checkStatus(await _client.dropPrivilegeGroup(
+      $milvus.DropPrivilegeGroupRequest(
+        groupName: body['privilegeGroupName'] as String? ?? '',
+      ),
+    ));
+    return null;
+  }
+
+  Future<dynamic> _listPrivilegeGroups(Map<String, dynamic> body) async {
+    final resp = await _client.listPrivilegeGroups(
+      $milvus.ListPrivilegeGroupsRequest(),
+    );
+    _checkStatus(resp.status);
+    return resp.privilegeGroups
+        .map(
+          (g) => {
+            'privilegeGroupName': g.groupName,
+            'privileges': g.privileges.map((p) => p.name).toList(),
+          },
+        )
+        .toList();
+  }
+
+  Future<dynamic> _operatePrivilegeGroup(
+    Map<String, dynamic> body,
+    $milvus.OperatePrivilegeGroupType opType,
+  ) async {
+    final privileges =
+        (body['privileges'] as List<dynamic>? ?? []).cast<String>();
+    _checkStatus(await _client.operatePrivilegeGroup(
+      $milvus.OperatePrivilegeGroupRequest(
+        groupName: body['privilegeGroupName'] as String? ?? '',
+        privileges: privileges
+            .map((name) => $milvus.PrivilegeEntity(name: name))
+            .toList(),
+        type: opType,
+      ),
+    ));
+    return null;
+  }
+
+  // ──────────────────────────── Snapshots ─────────────────────────────────
+
+  Future<dynamic> _createSnapshot(Map<String, dynamic> body) async {
+    _checkStatus(await _client.createSnapshot(
+      $milvus.CreateSnapshotRequest(
+        name: body['snapshotName'] as String? ?? '',
+        description: body['description'] as String? ?? '',
+        dbName: body['dbName'] as String? ?? _database,
+        collectionName: body['collectionName'] as String? ?? '',
+        compactionProtectionSeconds: $fixnum.Int64(
+          body['compactionProtectionSeconds'] as int? ?? 0,
+        ),
+      ),
+    ));
+    return null;
+  }
+
+  Future<dynamic> _dropSnapshot(Map<String, dynamic> body) async {
+    _checkStatus(await _client.dropSnapshot(
+      $milvus.DropSnapshotRequest(
+        name: body['snapshotName'] as String? ?? '',
+        dbName: body['dbName'] as String? ?? _database,
+        collectionName: body['collectionName'] as String? ?? '',
+      ),
+    ));
+    return null;
+  }
+
+  Future<dynamic> _listSnapshots(Map<String, dynamic> body) async {
+    final resp = await _client.listSnapshots(
+      $milvus.ListSnapshotsRequest(
+        dbName: body['dbName'] as String? ?? _database,
+        collectionName: body['collectionName'] as String? ?? '',
+      ),
+    );
+    _checkStatus(resp.status);
+    return resp.snapshots.toList();
+  }
+
+  Future<dynamic> _describeSnapshot(Map<String, dynamic> body) async {
+    final resp = await _client.describeSnapshot(
+      $milvus.DescribeSnapshotRequest(
+        name: body['snapshotName'] as String? ?? '',
+        dbName: body['dbName'] as String? ?? _database,
+        collectionName: body['collectionName'] as String? ?? '',
+      ),
+    );
+    _checkStatus(resp.status);
+    return {
+      'name': resp.name,
+      'description': resp.description,
+      'collectionName': resp.collectionName,
+      'partitionNames': resp.partitionNames.toList(),
+      'createTs': resp.createTs.toInt(),
+      's3Location': resp.s3Location,
+    };
+  }
+
+  Future<dynamic> _restoreSnapshot(Map<String, dynamic> body) async {
+    final resp = await _client.restoreSnapshot(
+      $milvus.RestoreSnapshotRequest(
+        name: body['snapshotName'] as String? ?? '',
+        dbName: body['sourceDbName'] as String? ?? _database,
+        collectionName: body['sourceCollectionName'] as String? ?? '',
+        targetDbName: body['targetDbName'] as String? ?? _database,
+        targetCollectionName: body['targetCollectionName'] as String? ?? '',
+        rewriteData: body['rewriteData'] as bool? ?? false,
+      ),
+    );
+    _checkStatus(resp.status);
+    return {'jobId': resp.jobId.toString()};
+  }
+
   // ──────────────────────── Resource Groups ───────────────────────────────
 
   Future<dynamic> _createResourceGroup(Map<String, dynamic> body) async {
@@ -1076,12 +1306,68 @@ class GrpcTransport implements Transport {
     final fields = (json['fields'] as List<dynamic>? ?? [])
         .map((f) => _buildFieldSchema(f as Map<String, dynamic>))
         .toList();
+    final functions = (json['functions'] as List<dynamic>? ?? [])
+        .map((f) => _buildFunctionSchema(f as Map<String, dynamic>))
+        .toList();
+    final structFields = (json['structFields'] as List<dynamic>? ?? [])
+        .map((s) => _buildStructArrayFieldSchema(s as Map<String, dynamic>))
+        .toList();
 
     return $schema.CollectionSchema(
       name: name,
       description: json['description'] as String? ?? '',
       enableDynamicField: json['enableDynamicField'] as bool? ?? false,
       fields: fields,
+      functions: functions,
+      structArrayFields: structFields,
+      externalSource: json['externalSource'] as String? ?? '',
+      externalSpec: json['externalSpec'] as String? ?? '',
+    );
+  }
+
+  $schema.FunctionSchema _buildFunctionSchema(Map<String, dynamic> json) {
+    final type = switch (json['type'] as String? ?? '') {
+      'BM25' => $schema_enum.FunctionType.BM25,
+      'TextEmbedding' => $schema_enum.FunctionType.TextEmbedding,
+      'Rerank' => $schema_enum.FunctionType.Rerank,
+      'MinHash' => $schema_enum.FunctionType.MinHash,
+      'MolFingerprint' => $schema_enum.FunctionType.MolFingerprint,
+      _ => $schema_enum.FunctionType.Unknown,
+    };
+    return $schema.FunctionSchema(
+      name: json['name'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      type: type,
+      inputFieldNames:
+          (json['inputFieldNames'] as List<dynamic>? ?? []).cast<String>(),
+      outputFieldNames:
+          (json['outputFieldNames'] as List<dynamic>? ?? []).cast<String>(),
+      params: _mapToKvPairs(_asStringMap(json['params'])),
+    );
+  }
+
+  $schema.FunctionScore _buildFunctionScore(Map<String, dynamic> json) {
+    final functions = (json['functions'] as List<dynamic>? ?? [])
+        .map((f) => _buildFunctionSchema(f as Map<String, dynamic>))
+        .toList();
+    return $schema.FunctionScore(
+      functions: functions,
+      params: _mapToKvPairs(_asStringMap(json['params'])),
+    );
+  }
+
+  $schema.StructArrayFieldSchema _buildStructArrayFieldSchema(
+    Map<String, dynamic> json,
+  ) {
+    final fields = (json['fields'] as List<dynamic>? ?? [])
+        .map((f) => _buildFieldSchema(f as Map<String, dynamic>))
+        .toList();
+    return $schema.StructArrayFieldSchema(
+      name: json['name'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      fields: fields,
+      nullable: json['nullable'] as bool? ?? false,
+      typeParams: _mapToKvPairs(_asStringMap(json['typeParams'])),
     );
   }
 
@@ -1105,7 +1391,11 @@ class GrpcTransport implements Transport {
       isPrimaryKey:
           (json['isPrimary'] ?? json['isPrimaryKey']) as bool? ?? false,
       autoID: (json['autoID'] ?? json['autoId']) as bool? ?? false,
-      nullable: json['isNullable'] as bool? ?? false,
+      nullable: (json['isNullable'] ?? json['nullable']) as bool? ?? false,
+      isPartitionKey: json['isPartitionKey'] as bool? ?? false,
+      isClusteringKey: json['isClusteringKey'] as bool? ?? false,
+      isFunctionOutput: json['isFunctionOutput'] as bool? ?? false,
+      externalField: json['externalField'] as String? ?? '',
       typeParams: typeParams,
     );
   }
@@ -1121,11 +1411,19 @@ class GrpcTransport implements Transport {
         'VarChar' => $schema_enum.DataType.VarChar,
         'JSON' => $schema_enum.DataType.JSON,
         'Array' => $schema_enum.DataType.Array,
+        'Geometry' => $schema_enum.DataType.Geometry,
+        'Text' => $schema_enum.DataType.Text,
+        'Timestamptz' => $schema_enum.DataType.Timestamptz,
+        'Mol' => $schema_enum.DataType.Mol,
         'FloatVector' => $schema_enum.DataType.FloatVector,
         'BinaryVector' => $schema_enum.DataType.BinaryVector,
         'Float16Vector' => $schema_enum.DataType.Float16Vector,
         'BFloat16Vector' => $schema_enum.DataType.BFloat16Vector,
         'SparseFloatVector' => $schema_enum.DataType.SparseFloatVector,
+        'Int8Vector' => $schema_enum.DataType.Int8Vector,
+        'ArrayOfVector' => $schema_enum.DataType.ArrayOfVector,
+        'Struct' => $schema_enum.DataType.Struct,
+        'ArrayOfStruct' => $schema_enum.DataType.ArrayOfStruct,
         _ => $schema_enum.DataType.None,
       };
 
@@ -1140,8 +1438,45 @@ class GrpcTransport implements Transport {
       'isPrimaryKey': fs.isPrimaryKey,
       'autoId': fs.autoID,
       'isNullable': fs.nullable,
+      if (fs.isPartitionKey) 'isPartitionKey': true,
+      if (fs.isClusteringKey) 'isClusteringKey': true,
+      if (fs.isFunctionOutput) 'isFunctionOutput': true,
+      if (fs.externalField.isNotEmpty) 'externalField': fs.externalField,
       if (typeParams.isNotEmpty) 'elementTypeParams': typeParams,
     };
+  }
+
+  /// Serialises query payloads (float vectors, sparse vectors, or VarChar text
+  /// queries) into a Milvus PlaceholderGroup binary.
+  List<int> _buildPlaceholderGroup(List<dynamic> data) {
+    if (data.isNotEmpty && data.first is String) {
+      return $common.PlaceholderGroup(
+        placeholders: [
+          $common.PlaceholderValue(
+            tag: r'$0',
+            type: $common_enum.PlaceholderType.VarChar,
+            values: data.map((s) => utf8.encode(s as String)).toList(),
+          ),
+        ],
+      ).writeToBuffer();
+    }
+    if (data.isNotEmpty && data.first is Map) {
+      return $common.PlaceholderGroup(
+        placeholders: [
+          $common.PlaceholderValue(
+            tag: r'$0',
+            type: $common_enum.PlaceholderType.SparseFloatVector,
+            values:
+                data.map((m) => _encodeSparseVector(_asStringMap(m))).toList(),
+          ),
+        ],
+      ).writeToBuffer();
+    }
+    final vectors = data
+        .map((v) =>
+            (v as List<dynamic>).map((e) => (e as num).toDouble()).toList())
+        .toList();
+    return _buildFloatPlaceholderGroup(vectors);
   }
 
   /// Serialises float query vectors into a Milvus PlaceholderGroup binary.

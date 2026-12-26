@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'package:milvus_dart/src/api/entity_api.dart';
 import 'package:milvus_dart/src/exceptions/milvus_exception.dart';
 import 'package:milvus_dart/src/models/entity/delete_request.dart';
+import 'package:milvus_dart/src/models/entity/field_op.dart';
 import 'package:milvus_dart/src/models/entity/get_request.dart';
 import 'package:milvus_dart/src/models/entity/insert_request.dart';
 import 'package:milvus_dart/src/models/entity/upsert_request.dart';
@@ -179,6 +180,54 @@ void main() {
       transport.setResponse('/v2/vectordb/entities/get', <dynamic>[]);
       await api.get(GetRequest(collectionName: 'test_col', ids: [1, 2]));
       expect(transport.calls.single.body['id'], [1, 2]);
+    });
+  });
+
+  group('upsert partialUpdate & fieldOps', () {
+    test('includes partialUpdate and fieldOps when specified', () async {
+      transport.setResponse('/v2/vectordb/entities/upsert', {
+        'upsertCount': 1,
+        'upsertIds': [1],
+      });
+      final res = await api.upsert(
+        const UpsertRequest(
+          collectionName: 'test_col',
+          data: [
+            {
+              'id': 1,
+              'tags': ['dart']
+            },
+          ],
+          partialUpdate: true,
+          fieldOps: [
+            FieldOp(fieldName: 'tags', op: FieldUpdateOp.arrayAppend),
+          ],
+        ),
+      );
+      expect(res.upsertCount, 1);
+      final body = transport.calls.single.body;
+      expect(body['partialUpdate'], isTrue);
+      expect(body['fieldOps'], [
+        {'fieldName': 'tags', 'op': 'ARRAY_APPEND'},
+      ]);
+    });
+
+    test('omits partialUpdate and fieldOps when at defaults', () async {
+      transport.setResponse('/v2/vectordb/entities/upsert', {
+        'upsertCount': 1,
+        'upsertIds': [1],
+      });
+      await api.upsert(
+        const UpsertRequest(
+          collectionName: 'test_col',
+          data: [
+            {'id': 1},
+          ],
+        ),
+      );
+      final body = transport.calls.single.body;
+      expect(body.containsKey('partialUpdate'), isFalse);
+      expect(body.containsKey('fieldOps'), isFalse);
     });
   });
 }

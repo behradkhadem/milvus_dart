@@ -29,11 +29,12 @@ class IndexInfo {
   });
 
   factory IndexInfo.fromJson(Map<String, dynamic> json) {
+    final rawMetric = json['metricType'] as String? ?? '';
     return IndexInfo(
       indexName: json['indexName'] as String,
       fieldName: json['fieldName'] as String,
       indexType: IndexType.fromValue(json['indexType'] as String),
-      metricType: MetricType.fromValue(json['metricType'] as String),
+      metricType: MetricType.fromValue(rawMetric),
       params: (json['params'] as Map<String, dynamic>?) ?? const {},
       indexState: json['indexState'] as String? ?? '',
       indexedRows: json['indexedRows'] as int? ?? 0,

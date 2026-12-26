@@ -2,6 +2,7 @@ import '../models/collection/collection_info.dart';
 import '../models/collection/collection_stats.dart';
 import '../models/collection/create_collection_request.dart';
 import '../models/collection/load_state.dart';
+import '../models/schema/field_schema.dart';
 import '../transport/transport.dart';
 
 /// Operations on Milvus collections.
@@ -132,5 +133,63 @@ class CollectionApi {
       'properties': properties,
       if (dbName != null) 'dbName': dbName,
     });
+  }
+
+  /// Drops [propertyKeys] from [name], resetting them to server defaults
+  /// (Requires Milvus >= 2.5).
+  Future<void> dropCollectionProperties(
+    String name,
+    List<String> propertyKeys, {
+    String? dbName,
+  }) async {
+    await _transport.post('/v2/vectordb/collections/drop_properties', {
+      'collectionName': name,
+      'propertyKeys': propertyKeys,
+      if (dbName != null) 'dbName': dbName,
+    });
+  }
+
+  /// Adds a new (typically nullable) [field] to an existing collection without
+  /// recreating it (Requires Milvus >= 2.6).
+  Future<void> addField(
+    String collectionName,
+    FieldSchema field, {
+    String? dbName,
+  }) async {
+    // REST v2 `collections/fields/add` reads `nullable` (rather than
+    // `isNullable` used by `collections/create`).
+    final schemaJson = {
+      ...field.toJson(),
+      if (field.isNullable) 'nullable': true,
+    };
+    await _transport.post('/v2/vectordb/collections/fields/add', {
+      'collectionName': collectionName,
+      'schema': schemaJson,
+      if (dbName != null) 'dbName': dbName,
+    });
+  }
+
+  /// Triggers an asynchronous refresh job for an External Collection and
+  /// returns the job ID (Requires Milvus >= 3.0).
+  ///
+  /// [externalSource] and [externalSpec] must either both be provided or both
+  /// be omitted (in which case Milvus reuses the persisted collection config).
+  Future<String> refreshExternalCollection(
+    String collectionName, {
+    String? externalSource,
+    String? externalSpec,
+    String? dbName,
+  }) async {
+    final data = await _transport.post(
+      '/v2/vectordb/jobs/external_collection/refresh',
+      {
+        'collectionName': collectionName,
+        if (externalSource != null) 'externalSource': externalSource,
+        if (externalSpec != null) 'externalSpec': externalSpec,
+        if (dbName != null) 'dbName': dbName,
+      },
+    );
+    final json = data as Map<String, dynamic>;
+    return (json['jobId'] ?? json['jobID'] ?? '').toString();
   }
 }

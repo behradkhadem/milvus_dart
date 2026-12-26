@@ -5,9 +5,11 @@ import '../api/database_api.dart';
 import '../api/entity_api.dart';
 import '../api/index_api.dart';
 import '../api/partition_api.dart';
+import '../api/privilege_group_api.dart';
 import '../api/resource_group_api.dart';
 import '../api/role_api.dart';
 import '../api/search_api.dart';
+import '../api/snapshot_api.dart';
 import '../api/user_api.dart';
 import '../transport/grpc_transport_stub.dart'
     if (dart.library.io) '../transport/grpc_transport.dart';
@@ -61,8 +63,14 @@ class MilvusClient {
   /// Role and privilege management operations.
   late final RoleApi roles;
 
+  /// RBAC privilege group management operations (Milvus >= 2.5).
+  late final PrivilegeGroupApi privilegeGroups;
+
   /// Resource group management operations.
   late final ResourceGroupApi resourceGroups;
+
+  /// Point-in-time collection snapshot operations (Milvus >= 3.0).
+  late final SnapshotApi snapshots;
 
   /// Creates a client that connects to Milvus via REST (HTTP/2) using [config].
   MilvusClient(MilvusConfig config) : _transport = HttpTransport(config) {
@@ -93,7 +101,9 @@ class MilvusClient {
     bulkImport = BulkImportApi(_transport);
     users = UserApi(_transport);
     roles = RoleApi(_transport);
+    privilegeGroups = PrivilegeGroupApi(_transport);
     resourceGroups = ResourceGroupApi(_transport);
+    snapshots = SnapshotApi(_transport);
   }
 
   /// Releases underlying transport resources.
